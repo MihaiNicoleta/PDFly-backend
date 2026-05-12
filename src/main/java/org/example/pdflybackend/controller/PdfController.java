@@ -6,9 +6,14 @@ import org.springframework.core.io.UrlResource;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.core.io.ByteArrayResource;
 
-import java.net.MalformedURLException;
+import java.io.File;
 import java.nio.file.Files;
+import java.net.MalformedURLException;
 import java.nio.file.Path;
 
 @RestController
@@ -36,23 +41,63 @@ public class PdfController {
     }
 
     @PostMapping(value = "/convert", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<Resource> convertPdf(
+    public ResponseEntity<?> convertPdf(
             @RequestParam("file") MultipartFile file,
             @RequestParam("format") String format
-    ) throws MalformedURLException {
+    ) throws Exception {
+
+        // PDF -> DOCX
+        if ("docx".equalsIgnoreCase(format)) {
+            File docxFile = null;
+
+            try {
+                docxFile = pdfService.convertPdfToDocx(file);
+
+                byte[] bytes = Files.readAllBytes(docxFile.toPath());
+
+                String originalName = safeFileName(file.getOriginalFilename(), "document.pdf")
+                        .replace(".pdf", "")
+                        .replace(".PDF", "");
+
+                String fileName = originalName + ".docx";
+
+                return ResponseEntity.ok()
+                        .contentType(MediaType.parseMediaType(
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        ))
+                        .contentLength(bytes.length)
+                        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"")
+                        .body(new ByteArrayResource(bytes));
+
+            } finally {
+                if (docxFile != null) {
+                    Path tempDir = docxFile.toPath().getParent();
+                    pdfService.deleteDirectoryQuietly(tempDir);
+                }
+            }
+        }
+        // PDF -> JPG / PNG
         Path convertedZipPath = pdfService.convertPdfToImages(file, format);
+
         Resource resource = new UrlResource(convertedZipPath.toUri());
 
-        String originalName = safeFileName(file.getOriginalFilename(), "document.pdf")
+        String originalName = safeFileName(
+                file.getOriginalFilename(),
+                "document.pdf"
+        )
                 .replace(".pdf", "")
                 .replace(".PDF", "");
 
-        String fileName = originalName + "-" + format.toLowerCase() + ".zip";
+        String fileName =
+                originalName + "-" + format.toLowerCase() + ".zip";
 
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_OCTET_STREAM)
                 .contentLength(getFileSize(convertedZipPath))
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"")
+                .header(
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + fileName + "\""
+                )
                 .body(resource);
     }
 
@@ -97,4 +142,5 @@ public class PdfController {
                 .contentType(MediaType.TEXT_PLAIN)
                 .body(text);
     }
+
 }

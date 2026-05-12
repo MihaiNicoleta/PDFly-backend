@@ -2,6 +2,7 @@ package org.example.pdflybackend.service;
 
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.File;
 import java.nio.file.Path;
 
 public interface IPdfService {
@@ -14,5 +15,6 @@ public interface IPdfService {
 
     String extractTextWithOcr(MultipartFile file);
 
-
+    void deleteDirectoryQuietly(Path directory);
+    File convertPdfToDocx(MultipartFile file);
 }

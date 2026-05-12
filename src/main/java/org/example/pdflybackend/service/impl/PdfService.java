@@ -1,5 +1,11 @@
 package org.example.pdflybackend.service.impl;
 
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
+import org.apache.poi.xwpf.usermodel.BreakType;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFParagraph;
+import org.apache.poi.xwpf.usermodel.XWPFRun;
 import org.example.pdflybackend.exception.BusinessException;
 import org.example.pdflybackend.exception.ErrorCode;
 import org.example.pdflybackend.exception.ErrorModel;
@@ -7,7 +13,15 @@ import org.example.pdflybackend.service.IPdfService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.pdfbox.Loader;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.List;
@@ -15,10 +29,6 @@ import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-import org.apache.pdfbox.Loader;
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
-import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 
 @Service
 public class PdfService implements IPdfService {
@@ -195,18 +205,25 @@ public class PdfService implements IPdfService {
         }
     }
 
-    private void deleteDirectoryQuietly(Path directory) {
+    @Override
+    public void deleteDirectoryQuietly(Path directory) {
         if (directory == null || !Files.exists(directory)) {
             return;
         }
 
-        try {
-            Files.walk(directory)
-                    .sorted((a, b) -> b.compareTo(a))
-                    .forEach(this::deleteQuietly);
-        } catch (IOException ignored) {
+        try (var paths = Files.walk(directory)) {
+            paths
+                    .sorted(java.util.Comparator.reverseOrder())
+                    .forEach(path -> {
+                        try {
+                            Files.deleteIfExists(path);
+                        } catch (Exception ignored) {
+                        }
+                    });
+        } catch (Exception ignored) {
         }
     }
+
 
     @Override
     public Path protectPdf(MultipartFile file, String password) {
@@ -332,6 +349,66 @@ public class PdfService implements IPdfService {
         }
 
         return output;
+    }
+
+    public File convertPdfToDocx(MultipartFile file) {
+        try {
+            System.out.println("DOCX conversion started with PDFBox + Apache POI");
+
+            Path tempDir = Files.createTempDirectory("pdfly-docx-");
+            Path inputFile = tempDir.resolve("input.pdf");
+            Path outputFile = tempDir.resolve("converted.docx");
+
+            Files.copy(file.getInputStream(), inputFile, StandardCopyOption.REPLACE_EXISTING);
+
+            try (
+                    PDDocument document = Loader.loadPDF(inputFile.toFile());
+                    XWPFDocument wordDocument = new XWPFDocument()
+            ) {
+                PDFTextStripper stripper = new PDFTextStripper();
+
+                int pageCount = document.getNumberOfPages();
+
+                for (int page = 1; page <= pageCount; page++) {
+                    stripper.setStartPage(page);
+                    stripper.setEndPage(page);
+
+                    String text = stripper.getText(document);
+
+                    XWPFParagraph title = wordDocument.createParagraph();
+                    XWPFRun titleRun = title.createRun();
+                    titleRun.setBold(true);
+                    titleRun.setText("Page " + page);
+
+                    String[] lines = text.split("\\R");
+
+                    for (String line : lines) {
+                        XWPFParagraph paragraph = wordDocument.createParagraph();
+                        XWPFRun run = paragraph.createRun();
+                        run.setText(line);
+                    }
+
+                    if (page < pageCount) {
+                        XWPFParagraph pageBreak = wordDocument.createParagraph();
+                        XWPFRun breakRun = pageBreak.createRun();
+                        breakRun.addBreak(BreakType.PAGE);
+                    }
+                }
+
+                try (FileOutputStream out = new FileOutputStream(outputFile.toFile())) {
+                    wordDocument.write(out);
+                }
+            }
+
+            if (!Files.exists(outputFile)) {
+                throw new RuntimeException("DOCX output file was not created");
+            }
+
+            return outputFile.toFile();
+
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to convert PDF to DOCX", e);
+        }
     }
 
     private void validatePassword(String password) {
